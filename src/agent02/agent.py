@@ -1,8 +1,8 @@
 """Tool-calling agent: model picks tools (JSON schema) -> we run them -> results go back -> model answers."""
-import json, re
+import json, math, re
 from urllib.parse import quote
 
-from .core import MODEL, calc, fmt, js_json, text, CalcError
+from .core import MODEL, calc, fmt, js_json, text
 
 TOOL_DEFS = [
     {"name": "calculator", "description": "Evaluate an arithmetic expression", "parameters": {"type": "object", "properties": {"expression": {"type": "string"}}, "required": ["expression"]}},
@@ -13,27 +13,37 @@ SYSTEM = "You are a helpful assistant. Use a tool only when it helps; for genera
 _enc = lambda s: quote(s, safe="-_.!~*'()")
 
 
+def _s(args, key: str) -> str:
+    """String argument or "" (same as the Rust Worker's s()): models sometimes send lists, numbers or nulls."""
+    v = args.get(key) if isinstance(args, dict) else None
+    return v if isinstance(v, str) else ""
+
+
+def _num(x) -> str:
+    """Number as text; a missing or non-numeric value gives NaN (same as the Rust Worker's n())."""
+    return fmt(float(x)) if isinstance(x, (int, float)) and not isinstance(x, bool) else fmt(math.nan)
+
+
 def make_tools(fetcher):
     """fetcher(url, headers=None) -> (ok: bool, json: dict)."""
     def get_weather(args):
-        city = args.get("city", "")
+        city = _s(args, "city")
         _, g = fetcher(f"https://geocoding-api.open-meteo.com/v1/search?count=1&name={_enc(city)}")
         res = (g or {}).get("results") or []
         if not res:
             return f"No city named {city}"
         p = res[0]
         _, w = fetcher(f"https://api.open-meteo.com/v1/forecast?latitude={p['latitude']}&longitude={p['longitude']}&current=temperature_2m,wind_speed_10m")
-        c = w["current"]
-        num = lambda x: fmt(float(x))
-        return f"{p['name']}, {p['country']}: {num(c['temperature_2m'])}°C, wind {num(c['wind_speed_10m'])} km/h"
+        c = (w or {}).get("current") or {}
+        return f"{p['name']}, {p['country']}: {_num(c.get('temperature_2m'))}°C, wind {_num(c.get('wind_speed_10m'))} km/h"
 
     def wikipedia(args):
-        topic = args.get("topic", "")
+        topic = _s(args, "topic")
         ok, j = fetcher(f"https://en.wikipedia.org/api/rest_v1/page/summary/{_enc(topic.replace(' ', '_'))}", {"user-agent": "agent-02-tool-calling (github.com/braylo777)"})
         return ((j or {}).get("extract") or "")[:600] or "No summary" if ok else f"No article for {topic}"
 
     return {
-        "calculator": lambda a: fmt(calc(a.get("expression", ""))),
+        "calculator": lambda a: fmt(calc(_s(a, "expression"))),
         "get_weather": get_weather,
         "wikipedia": wikipedia,
     }
@@ -96,7 +106,7 @@ def run_tool_agent(ai, question: str, tools, max_steps: int = 4) -> dict:
             fn = tools.get(c["name"])
             try:
                 out = fn(c["arguments"]) if fn else f"unknown tool {c['name']}"
-            except CalcError as e:
+            except Exception as e:  # a failed tool (network, bad data) goes back to the model as text, like the Rust Worker
                 out = f"error: {e}"
             trace.append({"tool": c["name"], "args": c["arguments"], "result": out})
         messages.append({"role": "user", "content": "Tool results:\n" + "\n".join(f"{t['tool']}: {t['result']}" for t in trace[-len(calls):]) + "\nNow answer the original question. Do not call tools again unless needed."})
