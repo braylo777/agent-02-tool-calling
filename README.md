@@ -56,7 +56,7 @@ Failures in the full (pre-fix) run:
 **What the evals caught:** The first full run showed the model re-calling the same tool with identical arguments until the step limit (`p01`, `x02`), refusing a greeting because "the functions are insufficient" (`n01`), and calling Wikipedia for a trivial question (`n02`). A repeat-call guard and a clearer system prompt address these, with a regression test. Calculator output is also trimmed of float noise (0.18*240 → 43.2).
 
 ## Tests
-Python: 15 tests passing. Rust: 9 tests passing. The calculator gives identical output to the old JavaScript on 411 expressions, and the tool-call normalizer matches on 20 model-output fixtures (Python and Rust). The LLM and HTTP APIs are mocked, so they run without a Cloudflare account.
+Python: 18 tests passing (a failed tool returns "error: ..." to the model instead of crashing the agent, as in the Rust Worker). Rust: 9 tests passing. The calculator gives identical output to the old JavaScript on 411 expressions, and the tool-call normalizer matches on 20 model-output fixtures (Python and Rust). The LLM and HTTP APIs are mocked, so they run without a Cloudflare account.
 
 ## Run it
 ```bash
